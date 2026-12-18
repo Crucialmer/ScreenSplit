@@ -89,6 +89,7 @@ namespace FancyWM
         private readonly System.Threading.Timer m_discoveryTimer;
         private int m_discoveryRunning;
         private readonly CancellationTokenSource m_updateLoopCts = new();
+        private Settings? m_latestSettings;
 
 #pragma warning disable CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider declaring as nullable.
         public MainWindow()
@@ -124,6 +125,7 @@ namespace FancyWM
             m_mvm = new ModifierWindowMover(m_workspace, m_mouseHook);
 
             var settings = App.Current.AppState.Settings
+                .Do(x => m_latestSettings = x)
                 .Do(x => m_keybindings = x.Keybindings)
                 .Do(x => m_showContextHints = x.ShowContextHints)
                 .Do(x => m_soundOnFailure = x.SoundOnFailure)
@@ -136,10 +138,14 @@ namespace FancyWM
                     m_mvm.AutoFocus = x.ModifierMoveWindowAutoFocus;
                 })
                 .DistinctUntilChanged()
-                .Do(async x =>
+                .Do(x =>
                 {
-                    await Dispatcher.InvokeAsync(() =>
+                    _ = Dispatcher.BeginInvoke(() =>
                     {
+                        if (IsTerminating || ThemeManager.Current == null)
+                        {
+                            return;
+                        }
                         if (x.OverrideAccentColor)
                         {
                             ThemeManager.Current.AccentColor = x.CustomAccentColor;
@@ -223,35 +229,41 @@ namespace FancyWM
             var multiMonitorObservable = settings
                 .Select(x => x.MultiMonitorSupport)
                 .Take(1)
-                .Do(async multiMonitorSupport => await Dispatcher.InvokeAsync(() =>
+                .SelectMany(async multiMonitorSupport =>
                 {
-                    if (multiMonitorSupport)
+                    await Dispatcher.InvokeAsync(() =>
                     {
-                        m_tiling = new MultiDisplayTilingService(m_workspace, m_animationThread, settings);
-                    }
-                    else
-                    {
-                        m_tiling = new TilingService(m_workspace, m_workspace.DisplayManager.PrimaryDisplay, m_animationThread, settings, true);
-                    }
+                        if (IsTerminating)
+                        {
+                            return;
+                        }
+                        if (multiMonitorSupport)
+                        {
+                            m_tiling = new MultiDisplayTilingService(m_workspace, m_animationThread, settings);
+                        }
+                        else
+                        {
+                            m_tiling = new TilingService(m_workspace, m_workspace.DisplayManager.PrimaryDisplay, m_animationThread, settings, true);
+                        }
 
-                    m_tiling.PlacementFailed += OnTilingFailed;
-                    m_tiling.Start();
-                }))
-                .Select(_ => Unit.Default);
+                        if (m_latestSettings != null)
+                        {
+                            ApplyExclusionMatchers(m_latestSettings);
+                        }
+
+                        m_tiling.PlacementFailed += OnTilingFailed;
+                        m_tiling.Start();
+                    });
+                    return Unit.Default;
+                });
 
             var exclusionListSettings = settings
                 .DistinctUntilChanged(x => (x.ProcessIgnoreList, x.ClassIgnoreList))
-                .Do(async x => await Dispatcher.InvokeAsync(() =>
+                .SelectMany(async x =>
                 {
-                    var processMatchers = x.ProcessIgnoreList.Select(x => new ByProcessNameMatcher(x));
-                    var classMatchers = x.ClassIgnoreList.Select(x => new ByClassNameMatcher(x));
-                    m_tiling!.ExclusionMatchers = m_tiling.ExclusionMatchers
-                        .Where(m => m is not ByProcessNameMatcher && m is not ByClassNameMatcher)
-                        .Concat(processMatchers)
-                        .Concat(classMatchers)
-                        .ToArray();
-                }))
-                .Select(_ => Unit.Default);
+                    await Dispatcher.InvokeAsync(() => ApplyExclusionMatchers(x));
+                    return Unit.Default;
+                });
 
             m_llkbdHook = App.Current.Services.GetRequiredService<LowLevelKeyboardHook>();
 
@@ -337,6 +349,25 @@ namespace FancyWM
             Microsoft.Win32.SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
             Microsoft.Win32.SystemEvents.SessionSwitch += OnSystemSessionSwitch;
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnSystemDisplaySettingsChanged;
+        }
+
+        private void ApplyExclusionMatchers(Settings x)
+        {
+            if (IsTerminating || m_tiling == null)
+            {
+                return;
+            }
+            var processMatchers = (x.ProcessIgnoreList ?? Enumerable.Empty<string>())
+                .Where(name => !string.IsNullOrEmpty(name))
+                .Select(name => new ByProcessNameMatcher(name));
+            var classMatchers = (x.ClassIgnoreList ?? Enumerable.Empty<string>())
+                .Where(name => !string.IsNullOrEmpty(name))
+                .Select(name => new ByClassNameMatcher(name));
+            m_tiling.ExclusionMatchers = (m_tiling.ExclusionMatchers ?? [])
+                .Where(m => m is not ByProcessNameMatcher && m is not ByClassNameMatcher)
+                .Concat(processMatchers)
+                .Concat(classMatchers)
+                .ToArray();
         }
 
         private void TriggerSystemRecovery(string reason)
