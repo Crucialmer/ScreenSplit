@@ -205,6 +205,7 @@ namespace FancyWM
         private TimeSpan m_lastLeftDownTime = TimeSpan.Zero;
         private bool m_lastLeftDownIsResizeCursor = false;
         private bool m_isConfirmedResize = false;
+        private bool m_switchedToResizingMidDrag = false;
         private bool m_activeDragStartedMaximized = false;
         private uint m_activeDragWindowDpi = 0;
         private readonly DispatcherTimer m_fallbackDragProbeTimer;
@@ -758,6 +759,7 @@ namespace FancyWM
                 m_potentialExternalDragInitialPos = default;
                 m_externalDragFrameCount = 0;
                 m_isConfirmedResize = false;
+                m_switchedToResizingMidDrag = false;
                 m_activeDragStartedMaximized = false;
                 m_activeDragWindowDpi = 0;
                 m_isDraggingTitleBar = false;

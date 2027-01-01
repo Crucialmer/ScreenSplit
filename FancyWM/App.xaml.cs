@@ -85,7 +85,7 @@ namespace FancyWM
             {
                 return $"{asmVer.Major}.{asmVer.Minor}.{Math.Max(0, asmVer.Build)}";
             }
-            return "1.0.43";
+            return "1.0.44";
         }
 
         private static Version ParseNormalizedVersion(string versionText)

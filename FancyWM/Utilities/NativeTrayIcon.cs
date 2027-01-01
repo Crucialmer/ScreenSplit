@@ -217,6 +217,7 @@ namespace FancyWM.Utilities
             _ = SetForegroundWindow(m_hwndSource.Handle);
             ContextMenu.Placement = PlacementMode.MousePoint;
             ContextMenu.IsOpen = true;
+            m_lastContextMenuTickMs = Environment.TickCount64;
             _ = PostMessageW(m_hwndSource.Handle, WM_NULL, IntPtr.Zero, IntPtr.Zero);
         }
 

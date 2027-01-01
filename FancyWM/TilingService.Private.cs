@@ -852,7 +852,117 @@ namespace FancyWM
         private static readonly ConcurrentDictionary<string, (int Width, int Height)> s_processFloatingMemory = new();
         private static readonly ConcurrentDictionary<IntPtr, byte> s_snappedHwnds = new();
         private static readonly ConcurrentDictionary<IntPtr, Rectangle> s_hwndPreSnapMemory = new();
+        private static readonly ConcurrentDictionary<IntPtr, Rectangle> s_manuallyResizedHwnds = new();
+        private static readonly ConcurrentDictionary<IntPtr, long> s_lastProgrammaticApplyTicks = new();
+        private const long ProgrammaticApplyGraceMs = 250;
         private static readonly ConcurrentDictionary<IntPtr, CancellationTokenSource> s_snapSettleTokens = new();
+
+        internal static bool HasManualResizeSizeChange(Rectangle initialRect, Rectangle finalRect)
+        {
+            return initialRect.Width > 0 && initialRect.Height > 0 &&
+                   finalRect.Width > 0 && finalRect.Height > 0 &&
+                   (Math.Abs(finalRect.Width - initialRect.Width) >= 2 ||
+                    Math.Abs(finalRect.Height - initialRect.Height) >= 2);
+        }
+
+        internal static bool ShouldTreatAsSnappedOnDragStart(
+            IntPtr hwnd,
+            Rectangle startPos,
+            Rectangle workArea,
+            bool isMaximized,
+            bool isInstanceSnapped)
+        {
+            if (isMaximized)
+            {
+                return true;
+            }
+            if (hwnd != IntPtr.Zero && s_snappedHwnds.ContainsKey(hwnd))
+            {
+                return true;
+            }
+            if (hwnd != IntPtr.Zero && s_manuallyResizedHwnds.ContainsKey(hwnd))
+            {
+                return false;
+            }
+            return IsWindowSnappedGeometry(startPos, workArea) ||
+                   (isInstanceSnapped && (startPos.Width >= workArea.Width * 0.45 || startPos.Height >= workArea.Height * 0.45)) ||
+                   (startPos.Width >= workArea.Width - 20 && startPos.Height >= workArea.Height - 20);
+        }
+
+        internal static bool IsWithinRecentProgrammaticApply(IntPtr hwnd)
+        {
+            return hwnd != IntPtr.Zero &&
+                   (s_snapSettleTokens.ContainsKey(hwnd) ||
+                    (s_lastProgrammaticApplyTicks.TryGetValue(hwnd, out long ticks) &&
+                     Environment.TickCount64 - ticks <= ProgrammaticApplyGraceMs));
+        }
+
+        internal static void ClearGlobalSnapStateForManualResize(IntPtr hwnd, Rectangle? manualVisibleRect)
+        {
+            if (hwnd == IntPtr.Zero)
+            {
+                return;
+            }
+            s_snappedHwnds.TryRemove(hwnd, out _);
+            s_hwndPreSnapMemory.TryRemove(hwnd, out _);
+            if (manualVisibleRect.HasValue && manualVisibleRect.Value.Width > 0 && manualVisibleRect.Value.Height > 0)
+            {
+                s_manuallyResizedHwnds[hwnd] = manualVisibleRect.Value;
+            }
+        }
+
+        internal static void MarkSnappedForTest(IntPtr hwnd, Rectangle preSnapRect)
+        {
+            if (hwnd == IntPtr.Zero)
+            {
+                return;
+            }
+            s_manuallyResizedHwnds.TryRemove(hwnd, out _);
+            s_snappedHwnds[hwnd] = 1;
+            s_hwndPreSnapMemory[hwnd] = preSnapRect;
+        }
+
+        internal static void ClearAllStaticSnapStateForTest(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero)
+            {
+                return;
+            }
+            s_snappedHwnds.TryRemove(hwnd, out _);
+            s_hwndPreSnapMemory.TryRemove(hwnd, out _);
+            s_manuallyResizedHwnds.TryRemove(hwnd, out _);
+            s_lastProgrammaticApplyTicks.TryRemove(hwnd, out _);
+            s_hwndFloatingMemory.TryRemove(hwnd, out _);
+            CancelPendingSnapSettle(hwnd);
+        }
+
+        private void ClearSnapStateForManualResize(
+            IWindow window,
+            Rectangle? newVisiblePos,
+            Rectangle? workArea,
+            bool recordMemory)
+        {
+            using (m_preSnapRectanglesLock.EnterScope())
+            {
+                m_preSnapRectangles.Remove(window);
+            }
+            using (m_snappedWindowsLock.EnterScope())
+            {
+                m_snappedWindows.Remove(window);
+            }
+            ClearGlobalSnapStateForManualResize(window.Handle, newVisiblePos);
+            if (recordMemory &&
+                newVisiblePos.HasValue &&
+                workArea.HasValue &&
+                IsValidFloatingDimensions(newVisiblePos.Value.Width, newVisiblePos.Value.Height, workArea.Value))
+            {
+                using (m_lastFloatingRectanglesLock.EnterScope())
+                {
+                    m_lastFloatingRectangles[window] = newVisiblePos.Value;
+                }
+                RecordFloatingMemory(window, newVisiblePos.Value);
+            }
+        }
 
         private static void CancelPendingSnapSettle(IntPtr hwnd)
         {
@@ -1389,6 +1499,8 @@ namespace FancyWM
             if (hwnd == IntPtr.Zero || !window.IsAlive)
                 return;
 
+            s_lastProgrammaticApplyTicks[hwnd] = Environment.TickCount64;
+
             if (IsZoomed(hwnd) || window.State != WindowState.Restored)
             {
                 window.SetState(WindowState.Restored);
@@ -1766,6 +1878,7 @@ namespace FancyWM
         {
             m_currentInteraction = UserInteraction.Resizing;
             m_isConfirmedResize = true;
+            m_switchedToResizingMidDrag = true;
             m_isDraggingTitleBar = false;
             m_isDraggingSnappedWindow = false;
             m_isExternalDrag = false;
@@ -1791,8 +1904,8 @@ namespace FancyWM
                 {
                     m_snappedWindows.Remove(window);
                 }
-                s_snappedHwnds.TryRemove(window.Handle, out _);
-                s_hwndPreSnapMemory.TryRemove(window.Handle, out _);
+                var vis = GetVisibleWindowRectangle(window);
+                ClearGlobalSnapStateForManualResize(window.Handle, vis.Width > 0 && vis.Height > 0 ? vis : null);
                 m_logger.Information("[Drag] Window {Window} switched to RESIZING ({Reason}), split screen disabled",
                     window.DebugString(), reason);
             }
@@ -2196,6 +2309,12 @@ namespace FancyWM
 
             if (!frameSizeOk || !totalSizeOk)
             {
+                if (candidateHwnd != IntPtr.Zero &&
+                    !IsWithinRecentProgrammaticApply(candidateHwnd) &&
+                    HasManualResizeSizeChange(m_fallbackProbeInitialRect, curRect))
+                {
+                    ClearGlobalSnapStateForManualResize(candidateHwnd, curRect);
+                }
                 ResetFallbackProbeState();
                 return;
             }
@@ -2317,6 +2436,7 @@ namespace FancyWM
                 m_activeDragInitialRawRect[window] = startRaw;
             }
             m_isConfirmedResize = false;
+            m_switchedToResizingMidDrag = false;
             m_activeDragStartedMaximized = window.State == WindowState.Maximized || IsZoomed(window.Handle);
             m_activeDragWindowDpi = GetSafeWindowDpi(window.Handle);
 
@@ -2364,16 +2484,17 @@ namespace FancyWM
             }
 
             var wa = m_display.WorkArea;
-            bool wasSnapped = IsWindowSnappedGeometry(pos, wa) ||
-                             (initialPos.Width > 0 && IsWindowSnappedGeometry(initialPos, wa)) ||
-                             s_snappedHwnds.ContainsKey(window.Handle);
-            if (!wasSnapped)
+            bool isMaximized = window.State == WindowState.Maximized || IsZoomed(window.Handle);
+            bool isInstanceSnapped;
+            using (m_snappedWindowsLock.EnterScope())
             {
-                using (m_snappedWindowsLock.EnterScope())
-                {
-                    if (m_snappedWindows.Contains(window) && (pos.Width >= wa.Width * 0.45 || pos.Height >= wa.Height * 0.45))
-                        wasSnapped = true;
-                }
+                isInstanceSnapped = m_snappedWindows.Contains(window);
+            }
+            bool wasSnapped = ShouldTreatAsSnappedOnDragStart(window.Handle, pos, wa, isMaximized, isInstanceSnapped);
+            if (!wasSnapped && !s_manuallyResizedHwnds.ContainsKey(window.Handle) &&
+                initialPos.Width > 0 && IsWindowSnappedGeometry(initialPos, wa))
+            {
+                wasSnapped = true;
             }
 
             if (wasSnapped)
@@ -2416,8 +2537,20 @@ namespace FancyWM
             else
             {
                 m_isDraggingSnappedWindow = false;
+                using (m_preSnapRectanglesLock.EnterScope())
+                {
+                    m_preSnapRectangles.Remove(window);
+                }
+                using (m_snappedWindowsLock.EnterScope())
+                {
+                    m_snappedWindows.Remove(window);
+                }
+                s_hwndPreSnapMemory.TryRemove(window.Handle, out _);
+
                 var origRect = initialPos.Width > 0 ? initialPos : pos;
-                if (IsValidFloatingRect(origRect, wa))
+                bool isManuallyResized = s_manuallyResizedHwnds.ContainsKey(window.Handle);
+                if (IsValidFloatingRect(origRect, wa) ||
+                    (isManuallyResized && IsValidFloatingDimensions(origRect.Width, origRect.Height, wa)))
                 {
                     using (m_preSnapRectanglesLock.EnterScope())
                     {
@@ -2474,6 +2607,7 @@ namespace FancyWM
             {
                 m_currentInteraction = UserInteraction.None;
                 m_isConfirmedResize = false;
+                m_switchedToResizingMidDrag = false;
                 m_activeDragStartedMaximized = false;
                 m_activeDragWindowDpi = 0;
                 m_isDraggingTitleBar = false;
@@ -3234,6 +3368,8 @@ namespace FancyWM
             s_hwndFloatingMemory.TryRemove(e.Source.Handle, out _);
             s_snappedHwnds.TryRemove(e.Source.Handle, out _);
             s_hwndPreSnapMemory.TryRemove(e.Source.Handle, out _);
+            s_manuallyResizedHwnds.TryRemove(e.Source.Handle, out _);
+            s_lastProgrammaticApplyTicks.TryRemove(e.Source.Handle, out _);
             if (Equals(m_movingWindow, e.Source))
             {
                 m_movingWindow = null;
@@ -3243,6 +3379,7 @@ namespace FancyWM
                 m_potentialExternalDragInitialPos = default;
                 m_externalDragFrameCount = 0;
                 m_isConfirmedResize = false;
+                m_switchedToResizingMidDrag = false;
                 m_activeDragStartedMaximized = false;
                 m_activeDragWindowDpi = 0;
                 m_isDraggingSnappedWindow = false;
@@ -3350,10 +3487,12 @@ namespace FancyWM
                         window.DebugString(), snapZone, targetRect.Value);
 
                     // 记录停靠前的原始窗口状态（仅首次记录，避免在边缘间反复切换时丢失原始浮动大小）
+                    bool wasManuallyResized = s_manuallyResizedHwnds.TryRemove(window.Handle, out _);
                     using (m_preSnapRectanglesLock.EnterScope())
                     {
                         if (m_activeDragOriginalRect.TryGetValue(window, out var origDragRect) &&
-                            IsValidFloatingRect(origDragRect, wa) &&
+                            (IsValidFloatingRect(origDragRect, wa) ||
+                             (wasManuallyResized && IsValidFloatingDimensions(origDragRect.Width, origDragRect.Height, wa))) &&
                             !s_snappedHwnds.ContainsKey(window.Handle))
                         {
                             m_preSnapRectangles[window] = origDragRect;
@@ -3518,6 +3657,20 @@ namespace FancyWM
                     m_snappedWindows.Remove(window);
                 }
                 RecordFloatingMemory(window, restoredRect);
+                s_manuallyResizedHwnds.TryRemove(window.Handle, out _);
+            }
+            else if (s_manuallyResizedHwnds.ContainsKey(window.Handle))
+            {
+                var movedVis = GetVisibleWindowRectangle(window);
+                if (movedVis.Width > 0 && movedVis.Height > 0 && IsValidFloatingDimensions(movedVis.Width, movedVis.Height, wa))
+                {
+                    s_manuallyResizedHwnds[window.Handle] = movedVis;
+                    using (m_lastFloatingRectanglesLock.EnterScope())
+                    {
+                        m_lastFloatingRectangles[window] = movedVis;
+                    }
+                    RecordFloatingMemory(window, movedVis);
+                }
             }
             m_isDraggingSnappedWindow = false;
             m_isDraggingTitleBar = false;
@@ -3560,10 +3713,12 @@ namespace FancyWM
             bool wasDraggingSnapped = m_isDraggingSnappedWindow;
             bool wasDraggingTitleBar = m_isDraggingTitleBar;
             bool wasConfirmedResize = m_isConfirmedResize;
+            bool switchedMidDrag = m_switchedToResizingMidDrag;
             bool startedMaximized = m_activeDragStartedMaximized;
             var interaction = m_currentInteraction;
             m_currentInteraction = UserInteraction.None;
             m_isConfirmedResize = false;
+            m_switchedToResizingMidDrag = false;
             m_activeDragStartedMaximized = false;
             m_isDraggingTitleBar = false;
             m_isDraggingSnappedWindow = false;
@@ -3630,23 +3785,28 @@ namespace FancyWM
             }
             else if (win != null && interaction == UserInteraction.Resizing)
             {
-                var finalPos = GetVisibleWindowRectangle(win);
-                if (finalPos.Width <= 0 || finalPos.Height <= 0)
+                var finalRaw = GetRawWindowRectangle(win);
+                bool sizeChanged = switchedMidDrag ||
+                                   HasManualResizeSizeChange(initialRaw, finalRaw) ||
+                                   (initialRaw.Width <= 0 && HasManualResizeSizeChange(e.OldPosition, e.NewPosition));
+                if (sizeChanged)
                 {
-                    finalPos = e.NewPosition;
-                }
-                var wa = m_display.WorkArea;
-                if (IsPointOwnedByThisDisplay(finalPos.Center, out _) &&
-                    IsValidFloatingRect(finalPos, wa) &&
-                    !IsWindowSnapped(win, finalPos, wa) &&
-                    !s_snappedHwnds.ContainsKey(win.Handle))
-                {
-                    using (m_lastFloatingRectanglesLock.EnterScope())
+                    var finalPos = GetVisibleWindowRectangle(win);
+                    if (finalPos.Width <= 0 || finalPos.Height <= 0)
                     {
-                        m_lastFloatingRectangles[win] = finalPos;
+                        finalPos = e.NewPosition;
                     }
-                    RecordFloatingMemory(win, finalPos);
-                    m_logger.Information("Window {Window} manually resized to {Rect}, recorded in floating memory (no snap)", win.DebugString(), finalPos);
+                    var wa = m_display.WorkArea;
+                    bool ownedByThisDisplay = IsPointOwnedByThisDisplay(finalPos.Center, out _);
+                    ClearSnapStateForManualResize(
+                        win,
+                        ownedByThisDisplay ? finalPos : null,
+                        ownedByThisDisplay ? wa : null,
+                        recordMemory: ownedByThisDisplay);
+                    if (ownedByThisDisplay)
+                    {
+                        m_logger.Information("Window {Window} manually resized to {Rect}, snap state cleared and recorded in floating memory", win.DebugString(), finalPos);
+                    }
                 }
             }
 
@@ -3693,6 +3853,28 @@ namespace FancyWM
                     bool isLeftButtonDown = (PInvoke.GetAsyncKeyState(1) & 0x8000) != 0;
                     bool hasRecentDown = TryGetRecentLeftDown(out var recentDownPt, out bool recentDownWasResize);
                     bool activeResizeCursor = recentDownWasResize || IsResizeCursorActive();
+                    if (m_currentInteraction == UserInteraction.None &&
+                        m_movingWindow == null &&
+                        (isLeftButtonDown || hasRecentDown) &&
+                        HasManualResizeSizeChange(e.OldPosition, e.NewPosition) &&
+                        e.Source.State == WindowState.Restored &&
+                        !IsZoomed(e.Source.Handle) &&
+                        !IsIconic(e.Source.Handle) &&
+                        !IsWithinRecentProgrammaticApply(e.Source.Handle))
+                    {
+                        var visPos = GetVisibleWindowRectangle(e.Source);
+                        if (visPos.Width <= 0 || visPos.Height <= 0)
+                        {
+                            visPos = e.NewPosition;
+                        }
+                        var waResize = m_display.WorkArea;
+                        bool owned = IsPointOwnedByThisDisplay(visPos.Center, out _);
+                        ClearSnapStateForManualResize(
+                            e.Source,
+                            owned ? visPos : null,
+                            owned ? waResize : null,
+                            recordMemory: owned);
+                    }
                     if (m_currentInteraction == UserInteraction.None && m_movingWindow == null && isLeftButtonDown && !activeResizeCursor)
                     {
                         var cursor = GetLiveCursorLocation();
@@ -3823,7 +4005,9 @@ namespace FancyWM
                 curPos = e.NewPosition;
             }
             if (IsPointOwnedByThisDisplay(curPos.Center, out _) &&
-                IsValidFloatingRect(curPos, curWa) &&
+                (IsValidFloatingRect(curPos, curWa) ||
+                 (s_manuallyResizedHwnds.ContainsKey(e.Source.Handle) &&
+                  IsValidFloatingDimensions(curPos.Width, curPos.Height, curWa))) &&
                 !IsWindowSnapped(e.Source, curPos, curWa) &&
                 !s_snappedHwnds.ContainsKey(e.Source.Handle) &&
                 !m_isDraggingSnappedWindow)
@@ -4171,6 +4355,7 @@ namespace FancyWM
             m_movingWindow = e.Source;
             m_currentInteraction = UserInteraction.Moving;
             m_isConfirmedResize = false;
+            m_switchedToResizingMidDrag = false;
             m_activeDragStartedMaximized = e.Source.State == WindowState.Maximized || IsZoomed(e.Source.Handle);
             m_activeDragWindowDpi = GetSafeWindowDpi(e.Source.Handle);
 
@@ -4249,29 +4434,19 @@ namespace FancyWM
 
             var wa = m_display.WorkArea;
             bool wasSnapped = false;
+            bool isMaximized = e.Source.State == WindowState.Maximized || IsZoomed(e.Source.Handle);
             if (belongsToThisDisplay)
             {
-                wasSnapped = IsWindowSnappedGeometry(startPos, wa) || s_snappedHwnds.ContainsKey(e.Source.Handle);
-                if (!wasSnapped)
+                bool isInstanceSnapped;
+                using (m_snappedWindowsLock.EnterScope())
                 {
-                    using (m_snappedWindowsLock.EnterScope())
-                    {
-                        if (m_snappedWindows.Contains(e.Source) && (startPos.Width >= wa.Width * 0.45 || startPos.Height >= wa.Height * 0.45))
-                            wasSnapped = true;
-                    }
+                    isInstanceSnapped = m_snappedWindows.Contains(e.Source);
                 }
-                if (!wasSnapped)
-                {
-                    if (e.Source.State == WindowState.Maximized ||
-                        (startPos.Width >= wa.Width - 20 && startPos.Height >= wa.Height - 20))
-                    {
-                        wasSnapped = true;
-                    }
-                }
+                wasSnapped = ShouldTreatAsSnappedOnDragStart(e.Source.Handle, startPos, wa, isMaximized, isInstanceSnapped);
             }
             else
             {
-                wasSnapped = s_snappedHwnds.ContainsKey(e.Source.Handle);
+                wasSnapped = isMaximized || s_snappedHwnds.ContainsKey(e.Source.Handle);
             }
 
             if (wasSnapped)
@@ -4296,18 +4471,30 @@ namespace FancyWM
             else
             {
                 m_isDraggingSnappedWindow = false;
+                using (m_preSnapRectanglesLock.EnterScope())
+                {
+                    m_preSnapRectangles.Remove(e.Source);
+                }
+                using (m_snappedWindowsLock.EnterScope())
+                {
+                    m_snappedWindows.Remove(e.Source);
+                }
                 if (belongsToThisDisplay)
                 {
-                    using (m_lastFloatingRectanglesLock.EnterScope())
+                    s_hwndPreSnapMemory.TryRemove(e.Source.Handle, out _);
+                    bool isManuallyResized = s_manuallyResizedHwnds.ContainsKey(e.Source.Handle);
+                    if (IsValidFloatingRect(startPos, wa) ||
+                        (isManuallyResized && IsValidFloatingDimensions(startPos.Width, startPos.Height, wa)))
                     {
-                        if (IsValidFloatingRect(startPos, wa))
+                        using (m_lastFloatingRectanglesLock.EnterScope())
                         {
                             m_lastFloatingRectangles[e.Source] = startPos;
                         }
-                    }
-                    if (IsValidFloatingRect(startPos, wa))
-                    {
                         RecordFloatingMemory(e.Source, startPos);
+                        if (isManuallyResized)
+                        {
+                            s_manuallyResizedHwnds[e.Source.Handle] = startPos;
+                        }
                     }
                 }
                 m_currentDragTargetSize = new WinMan.Point(startPos.Width, startPos.Height);
