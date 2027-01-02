@@ -227,5 +227,98 @@ namespace FancyWM.Tests.Utilities
             Assert.AreEqual(0, hOverlay.Left);
             Assert.AreEqual(1920, hOverlay.Right);
         }
+
+        [TestMethod]
+        public void TryDetectOverflowMinSizeIgnoresAsyncLagAndDetectsTrueOverflow()
+        {
+            var rightBase = Rectangle.OffsetAndSize(960, 0, 960, 1040);
+
+            // Async SetWindowPos lag: partner is still at its old width (960) and Right edge did NOT overflow base Right (1920)
+            bool lagDetectedRight = TilingService.TryDetectOverflowMinSize(
+                TilingService.SplitResizeEdge.Right,
+                rightBase,
+                actualVisibleRect: rightBase,
+                lastRequestedLeft: 975,
+                lastRequestedTop: 0,
+                lastRequestedWidth: 945,
+                lastRequestedHeight: 1040,
+                out int lagMinW,
+                out int lagMinH);
+            Assert.IsFalse(lagDetectedRight);
+            Assert.AreEqual(0, lagMinW);
+            Assert.AreEqual(0, lagMinH);
+
+            // True OS min-width overflow: Left moved to 1500 as requested, but Right overflowed to 2000 (> 1920 + 4)
+            var overflowRight = new Rectangle(1500, 0, 2000, 1040);
+            bool trueOverflowRight = TilingService.TryDetectOverflowMinSize(
+                TilingService.SplitResizeEdge.Right,
+                rightBase,
+                actualVisibleRect: overflowRight,
+                lastRequestedLeft: 1500,
+                lastRequestedTop: 0,
+                lastRequestedWidth: 420,
+                lastRequestedHeight: 1040,
+                out int clampedMinW,
+                out int clampedMinH);
+            Assert.IsTrue(trueOverflowRight);
+            Assert.AreEqual(500, clampedMinW);
+            Assert.AreEqual(0, clampedMinH);
+
+            var bottomBase = Rectangle.OffsetAndSize(0, 520, 1920, 520);
+
+            // Async lag on bottom split must NOT lock ObservedMinHeight
+            bool lagDetectedBottom = TilingService.TryDetectOverflowMinSize(
+                TilingService.SplitResizeEdge.Bottom,
+                bottomBase,
+                actualVisibleRect: bottomBase,
+                lastRequestedLeft: 0,
+                lastRequestedTop: 550,
+                lastRequestedWidth: 1920,
+                lastRequestedHeight: 490,
+                out _,
+                out int lagBottomH);
+            Assert.IsFalse(lagDetectedBottom);
+            Assert.AreEqual(0, lagBottomH);
+
+            // True OS min-height overflow on bottom split
+            var overflowBottom = new Rectangle(0, 820, 1920, 1120);
+            bool trueOverflowBottom = TilingService.TryDetectOverflowMinSize(
+                TilingService.SplitResizeEdge.Bottom,
+                bottomBase,
+                actualVisibleRect: overflowBottom,
+                lastRequestedLeft: 0,
+                lastRequestedTop: 820,
+                lastRequestedWidth: 1920,
+                lastRequestedHeight: 220,
+                out _,
+                out int clampedMinH2);
+            Assert.IsTrue(trueOverflowBottom);
+            Assert.AreEqual(300, clampedMinH2);
+
+            // Left and Top edges never lock dynamically (anchored at Left/Top by Win32)
+            var leftBase = Rectangle.OffsetAndSize(0, 0, 960, 1040);
+            Assert.IsFalse(TilingService.TryDetectOverflowMinSize(
+                TilingService.SplitResizeEdge.Left,
+                leftBase,
+                actualVisibleRect: leftBase,
+                lastRequestedLeft: 0,
+                lastRequestedTop: 0,
+                lastRequestedWidth: 500,
+                lastRequestedHeight: 1040,
+                out _,
+                out _));
+
+            var topBase = Rectangle.OffsetAndSize(0, 0, 1920, 520);
+            Assert.IsFalse(TilingService.TryDetectOverflowMinSize(
+                TilingService.SplitResizeEdge.Top,
+                topBase,
+                actualVisibleRect: topBase,
+                lastRequestedLeft: 0,
+                lastRequestedTop: 0,
+                lastRequestedWidth: 1920,
+                lastRequestedHeight: 300,
+                out _,
+                out _));
+        }
     }
 }

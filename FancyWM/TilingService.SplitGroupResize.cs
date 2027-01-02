@@ -30,6 +30,8 @@ namespace FancyWM
             public Rectangle BaseVisibleRect { get; set; }
             public Rectangle CachedFrameMargins { get; set; }
             public Rectangle LastAppliedRawRect { get; set; }
+            public int LastRequestedLeft { get; set; }
+            public int LastRequestedTop { get; set; }
             public int LastRequestedWidth { get; set; }
             public int LastRequestedHeight { get; set; }
             public int ObservedMinWidth { get; set; }
@@ -615,6 +617,48 @@ namespace FancyWM
             return hOv >= 40 && hOv >= (int)(candRect.Width * 0.50);
         }
 
+        internal static bool TryDetectOverflowMinSize(
+            SplitResizeEdge edge,
+            Rectangle baseVisibleRect,
+            Rectangle actualVisibleRect,
+            int lastRequestedLeft,
+            int lastRequestedTop,
+            int lastRequestedWidth,
+            int lastRequestedHeight,
+            out int clampedMinWidth,
+            out int clampedMinHeight)
+        {
+            clampedMinWidth = 0;
+            clampedMinHeight = 0;
+
+            if (actualVisibleRect.Width <= 0 || actualVisibleRect.Height <= 0)
+            {
+                return false;
+            }
+
+            if (edge == SplitResizeEdge.Right &&
+                lastRequestedWidth > 0 &&
+                actualVisibleRect.Right > baseVisibleRect.Right + 4 &&
+                Math.Abs(actualVisibleRect.Left - lastRequestedLeft) <= 6 &&
+                actualVisibleRect.Width > lastRequestedWidth + 6)
+            {
+                clampedMinWidth = actualVisibleRect.Width;
+                return true;
+            }
+
+            if (edge == SplitResizeEdge.Bottom &&
+                lastRequestedHeight > 0 &&
+                actualVisibleRect.Bottom > baseVisibleRect.Bottom + 4 &&
+                Math.Abs(actualVisibleRect.Top - lastRequestedTop) <= 6 &&
+                actualVisibleRect.Height > lastRequestedHeight + 6)
+            {
+                clampedMinHeight = actualVisibleRect.Height;
+                return true;
+            }
+
+            return false;
+        }
+
         private Rectangle ApplyCoupledPartnerGeometryLive(
             CoupledSplitPartnerState partner,
             SplitResizeEdge edge,
@@ -630,19 +674,24 @@ namespace FancyWM
             if (partner.WasModified)
             {
                 var actualVis = GetVisibleWindowRectangle(partner.Window);
-                if (actualVis.Width > 0 && actualVis.Height > 0)
+                if (TryDetectOverflowMinSize(
+                    edge,
+                    partner.BaseVisibleRect,
+                    actualVis,
+                    partner.LastRequestedLeft,
+                    partner.LastRequestedTop,
+                    partner.LastRequestedWidth,
+                    partner.LastRequestedHeight,
+                    out int clampedMinW,
+                    out int clampedMinH))
                 {
-                    if (edge is SplitResizeEdge.Left or SplitResizeEdge.Right &&
-                        partner.LastRequestedWidth > 0 &&
-                        actualVis.Width > partner.LastRequestedWidth + 6)
+                    if (clampedMinW > 0)
                     {
-                        partner.ObservedMinWidth = Math.Max(partner.ObservedMinWidth, actualVis.Width);
+                        partner.ObservedMinWidth = Math.Max(partner.ObservedMinWidth, clampedMinW);
                     }
-                    if (edge is SplitResizeEdge.Top or SplitResizeEdge.Bottom &&
-                        partner.LastRequestedHeight > 0 &&
-                        actualVis.Height > partner.LastRequestedHeight + 6)
+                    if (clampedMinH > 0)
                     {
-                        partner.ObservedMinHeight = Math.Max(partner.ObservedMinHeight, actualVis.Height);
+                        partner.ObservedMinHeight = Math.Max(partner.ObservedMinHeight, clampedMinH);
                     }
                 }
             }
@@ -678,6 +727,8 @@ namespace FancyWM
                 SWP_NOZORDER_FLAG | SWP_NOACTIVATE_FLAG | SWP_ASYNCWINDOWPOS_FLAG);
 
             partner.LastAppliedRawRect = adjustedRect;
+            partner.LastRequestedLeft = targetVisRect.Left;
+            partner.LastRequestedTop = targetVisRect.Top;
             partner.LastRequestedWidth = targetVisRect.Width;
             partner.LastRequestedHeight = targetVisRect.Height;
             partner.WasModified = true;
@@ -796,6 +847,29 @@ namespace FancyWM
                             p.ObservedMinWidth,
                             p.ObservedMinHeight);
                         ApplyWindowGeometryCore(p.Window, targetRect, isResponsive: false);
+                        var settledVis = GetVisibleWindowRectangle(p.Window);
+                        if (edge == SplitResizeEdge.Right &&
+                            settledVis.Width > 0 &&
+                            settledVis.Right > p.BaseVisibleRect.Right + 4)
+                        {
+                            var reanchored = new Rectangle(
+                                Math.Max(wa.Left, p.BaseVisibleRect.Right - settledVis.Width),
+                                p.BaseVisibleRect.Top,
+                                p.BaseVisibleRect.Right,
+                                p.BaseVisibleRect.Bottom);
+                            ApplyWindowGeometryCore(p.Window, reanchored, isResponsive: false);
+                        }
+                        else if (edge == SplitResizeEdge.Bottom &&
+                                 settledVis.Height > 0 &&
+                                 settledVis.Bottom > p.BaseVisibleRect.Bottom + 4)
+                        {
+                            var reanchored = new Rectangle(
+                                p.BaseVisibleRect.Left,
+                                Math.Max(wa.Top, p.BaseVisibleRect.Bottom - settledVis.Height),
+                                p.BaseVisibleRect.Right,
+                                p.BaseVisibleRect.Bottom);
+                            ApplyWindowGeometryCore(p.Window, reanchored, isResponsive: false);
+                        }
                         p.WasModified = true;
                     }
 
