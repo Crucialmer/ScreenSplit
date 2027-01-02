@@ -29,9 +29,9 @@ using System.Runtime.InteropServices;
 //      Build Number
 //      Revision
 //
-[assembly: AssemblyVersion("1.0.46.0")]
-[assembly: AssemblyFileVersion("1.0.46.0")]
-[assembly: AssemblyInformationalVersion("1.0.46")]
+[assembly: AssemblyVersion("1.0.47.0")]
+[assembly: AssemblyFileVersion("1.0.47.0")]
+[assembly: AssemblyInformationalVersion("1.0.47")]
 
 // Expose internals to tests
 [assembly: InternalsVisibleTo("FancyWM.Tests")]

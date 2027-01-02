@@ -304,7 +304,7 @@ namespace FancyWM
                 }
                 spanTop = Math.Clamp(spanTop, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - 2));
                 spanBottom = Math.Clamp(spanBottom, spanTop + 1, workArea.Bottom);
-                int bandW = Math.Max(140, (int)Math.Round(150.0 * s));
+                int bandW = Math.Max(180, (int)Math.Round(190.0 * s));
                 return new Rectangle(splitX - bandW / 2, spanTop, splitX + bandW / 2, spanBottom);
             }
 
@@ -333,7 +333,7 @@ namespace FancyWM
             }
             spanLeft = Math.Clamp(spanLeft, workArea.Left, Math.Max(workArea.Left, workArea.Right - 2));
             spanRight = Math.Clamp(spanRight, spanLeft + 1, workArea.Right);
-            int bandH = Math.Max(42, (int)Math.Round(46.0 * s));
+            int bandH = Math.Max(46, (int)Math.Round(52.0 * s));
             return new Rectangle(spanLeft, splitY - bandH / 2, spanRight, splitY + bandH / 2);
         }
 
@@ -807,9 +807,12 @@ namespace FancyWM
                 return;
             }
 
-            double scale = m_display.Scaling > 0 ? m_display.Scaling : 1.0;
+            double uiScale = TilingOverlayRenderer.ComputeOverlayUiScale(
+                m_display.Scaling,
+                m_display.Bounds.Width,
+                m_display.Bounds.Height);
             bool isVertical = m_activeResizeEdge is SplitResizeEdge.Left or SplitResizeEdge.Right;
-            var dividerRect = ComputeDividerOverlayRect(curVis, m_activeResizeEdge, livePartnerRects, wa, scale);
+            var dividerRect = ComputeDividerOverlayRect(curVis, m_activeResizeEdge, livePartnerRects, wa, uiScale);
             string label = $"Ctrl 联动 ({livePartnerRects.Count + 1} 窗成组)";
             SetSplitDividerOverlay(dividerRect, isVertical, label);
         }

@@ -56,8 +56,8 @@
         <Border
             x:Name="PreviewBorder"
             BorderBrush="{theme:CssResource panel.preview/border-color}"
-            BorderThickness="1.5"
-            CornerRadius="18"
+            BorderThickness="{Binding PreviewBorderThickness}"
+            CornerRadius="{Binding PreviewBorderCornerRadius}"
             Background="{theme:CssResource panel.preview/background}"
             Width="{Binding PreviewRectangle.Width}"
             Height="{Binding PreviewRectangle.Height}"
@@ -70,7 +70,7 @@
             </Border.Effect>
             <Grid>
                 <!-- Anisotropic Specular Rim Inner Catchlight (macOS 26 Liquid Glass Optical Edge) -->
-                <Border CornerRadius="16.5" BorderThickness="1" IsHitTestVisible="False">
+                <Border CornerRadius="{Binding PreviewBorderInnerCornerRadius}" BorderThickness="1" IsHitTestVisible="False">
                     <Border.BorderBrush>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                             <GradientStop Color="#99FFFFFF" Offset="0" />
@@ -93,26 +93,26 @@
                         Background="{DynamicResource LiquidGlassOverlayPillBg}"
                         BorderBrush="{DynamicResource LiquidGlassOverlayPillBorder}"
                         BorderThickness="1"
-                        CornerRadius="20"
-                        Padding="18,9"
+                        CornerRadius="{Binding PreviewPillCornerRadius}"
+                        Padding="{Binding PreviewPillPadding}"
                         Visibility="{Binding PreviewTitleVisibility}"
                         SnapsToDevicePixels="True">
                     <Border.Effect>
                         <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Color="#000000" Opacity="0.32" />
                     </Border.Effect>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource LiquidGlassAccentTintBg}" Margin="0,0,9,0" VerticalAlignment="Center">
+                        <Border Width="{Binding PreviewPillIconBoxSize}" Height="{Binding PreviewPillIconBoxSize}" CornerRadius="{Binding PreviewPillIconCornerRadius}" Background="{DynamicResource LiquidGlassAccentTintBg}" Margin="{Binding PreviewPillIconMargin}" VerticalAlignment="Center">
                             <TextBlock Text="&#xE737;"
                                        FontFamily="Segoe MDL2 Assets"
                                        Foreground="{DynamicResource LiquidGlassAccentBrush}"
-                                       FontSize="11.5"
+                                       FontSize="{Binding PreviewPillIconFontSize}"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center" />
                         </Border>
                         <TextBlock Text="{Binding PreviewTitle}"
                                    FontFamily="Segoe UI Variable Text, -apple-system, BlinkMacSystemFont, PingFang SC, Microsoft YaHei UI"
                                    Foreground="{DynamicResource LiquidGlassOverlayPillFg}"
-                                   FontSize="13.5"
+                                   FontSize="{Binding PreviewPillFontSize}"
                                    FontWeight="SemiBold"
                                    VerticalAlignment="Center" />
                     </StackPanel>
@@ -131,10 +131,10 @@
             IsHitTestVisible="False"
             SnapsToDevicePixels="True">
             <!-- Vertical Shared Divider Bar -->
-            <Border Width="4"
+            <Border Width="{Binding SplitDividerBarThickness}"
                     VerticalAlignment="Stretch"
                     HorizontalAlignment="Center"
-                    CornerRadius="2"
+                    CornerRadius="{Binding SplitDividerBarCornerRadius}"
                     Background="{DynamicResource LiquidGlassAccentBrush}"
                     Opacity="0.90">
                 <Border.Style>
@@ -150,7 +150,7 @@
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="14" ShadowDepth="0" Color="#3B82F6" Opacity="0.72" />
                 </Border.Effect>
-                <Border Width="1.5"
+                <Border Width="{Binding SplitDividerCoreThickness}"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Stretch"
                         CornerRadius="1"
@@ -159,10 +159,10 @@
             </Border>
 
             <!-- Horizontal Shared Divider Bar -->
-            <Border Height="4"
+            <Border Height="{Binding SplitDividerBarThickness}"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Center"
-                    CornerRadius="2"
+                    CornerRadius="{Binding SplitDividerBarCornerRadius}"
                     Background="{DynamicResource LiquidGlassAccentBrush}"
                     Opacity="0.90">
                 <Border.Style>
@@ -178,7 +178,7 @@
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="14" ShadowDepth="0" Color="#3B82F6" Opacity="0.72" />
                 </Border.Effect>
-                <Border Height="1.5"
+                <Border Height="{Binding SplitDividerCoreThickness}"
                         HorizontalAlignment="Stretch"
                         VerticalAlignment="Center"
                         CornerRadius="1"
@@ -192,24 +192,24 @@
                     Background="{DynamicResource LiquidGlassOverlayPillBg}"
                     BorderBrush="{DynamicResource LiquidGlassOverlayPillBorder}"
                     BorderThickness="1"
-                    CornerRadius="14"
-                    Padding="10,5"
+                    CornerRadius="{Binding SplitDividerPillCornerRadius}"
+                    Padding="{Binding SplitDividerPillPadding}"
                     Visibility="{Binding SplitDividerLabelVisibility}"
                     SnapsToDevicePixels="True">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="14" ShadowDepth="2" Direction="270" Color="#000000" Opacity="0.34" />
                 </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="8"
-                            Height="8"
-                            CornerRadius="4"
+                    <Border Width="{Binding SplitDividerDotSize}"
+                            Height="{Binding SplitDividerDotSize}"
+                            CornerRadius="{Binding SplitDividerDotCornerRadius}"
                             Background="{DynamicResource LiquidGlassAccentBrush}"
-                            Margin="0,0,6,0"
+                            Margin="{Binding SplitDividerDotMargin}"
                             VerticalAlignment="Center" />
                     <TextBlock Text="{Binding SplitDividerLabel}"
                                FontFamily="Segoe UI Variable Text, -apple-system, BlinkMacSystemFont, PingFang SC, Microsoft YaHei UI"
                                Foreground="{DynamicResource LiquidGlassOverlayPillFg}"
-                               FontSize="11.5"
+                               FontSize="{Binding SplitDividerFontSize}"
                                FontWeight="SemiBold"
                                VerticalAlignment="Center" />
                 </StackPanel>

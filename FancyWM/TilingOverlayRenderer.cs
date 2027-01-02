@@ -197,6 +197,8 @@ namespace FancyWM
             m_panelItemCloseActionCommand = new DelegateCommand<TilingNodeViewModel>(OnOverlayPanelItemCloseAction);
             m_display = display;
             m_display.ScalingChanged += OnDisplayScalingChanged;
+            m_display.BoundsChanged += OnDisplayBoundsChanged;
+            UpdateResources();
             m_disposables.Add(App.Current.AppState.Settings
                 .Subscribe(settings =>
                 {
@@ -210,6 +212,20 @@ namespace FancyWM
         private void OnDisplayScalingChanged(object? sender, DisplayScalingChangedEventArgs e)
         {
             UpdateResources();
+        }
+
+        private void OnDisplayBoundsChanged(object? sender, DisplayRectangleChangedEventArgs e)
+        {
+            UpdateResources();
+        }
+
+        internal static double ComputeOverlayUiScale(double displayScaling, int displayWidth, int displayHeight)
+        {
+            double dpiScale = displayScaling > 0 ? displayScaling : 1.0;
+            int minDim = Math.Min(displayWidth, displayHeight);
+            double resScale = minDim > 0 ? minDim / 1080.0 : 1.0;
+            double resFloor = resScale > 1.0 ? 1.0 + (resScale - 1.0) * 0.5 : 1.0;
+            return Math.Clamp(Math.Max(dpiScale, resFloor), 0.85, 3.5);
         }
 
         public void UpdateOverlay(IReadOnlyCollection<TilingNode> snapshot, IReadOnlyCollection<TilingNode> focusedPath)
@@ -244,6 +260,9 @@ namespace FancyWM
                 m_overlay.Dispatcher.BeginInvoke(() => UpdateResources());
                 return;
             }
+
+            double uiScale = ComputeOverlayUiScale(m_display.Scaling, m_display.Bounds.Width, m_display.Bounds.Height);
+            m_viewModel.ApplyOverlayUiScale(uiScale);
 
             m_viewModel.DisplayScaling = m_display.Scaling;
             m_viewModel.FontSize = m_display.Scaling * m_panelFontSize;
@@ -385,6 +404,7 @@ namespace FancyWM
         internal void RefreshDisplayBounds()
         {
             m_overlay.RefreshDisplayBounds();
+            UpdateResources();
         }
 
         internal void Hide()
@@ -617,6 +637,7 @@ namespace FancyWM
             m_overlay.Close();
             m_viewModel.Dispose();
             m_display.ScalingChanged -= OnDisplayScalingChanged;
+            m_display.BoundsChanged -= OnDisplayBoundsChanged;
             m_disposables.Dispose();
             InvalidateView();
 
