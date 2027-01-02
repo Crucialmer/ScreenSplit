@@ -91,6 +91,53 @@ namespace FancyWM
             }
         }
 
+        private Rectangle? m_splitDividerRectangle;
+        public Rectangle? SplitDividerRectangle
+        {
+            get => m_splitDividerRectangle;
+            set
+            {
+                if (m_splitDividerRectangle != value)
+                {
+                    m_splitDividerRectangle = value;
+                    m_viewModel.SplitDividerRectangle = value.HasValue ? AdjustForDisplay(value.Value) : new Rectangle();
+                    if (!value.HasValue)
+                    {
+                        m_splitDividerLabel = null;
+                        m_viewModel.SplitDividerLabel = null;
+                    }
+                }
+            }
+        }
+
+        private bool m_isSplitDividerVertical = true;
+        public bool IsSplitDividerVertical
+        {
+            get => m_isSplitDividerVertical;
+            set
+            {
+                if (m_isSplitDividerVertical != value)
+                {
+                    m_isSplitDividerVertical = value;
+                    m_viewModel.IsSplitDividerVertical = value;
+                }
+            }
+        }
+
+        private string? m_splitDividerLabel;
+        public string? SplitDividerLabel
+        {
+            get => m_splitDividerLabel;
+            set
+            {
+                if (m_splitDividerLabel != value)
+                {
+                    m_splitDividerLabel = value;
+                    m_viewModel.SplitDividerLabel = value;
+                }
+            }
+        }
+
         public IWindow? IntentSourceWindow
         {
             get => m_intentSourceWindow;

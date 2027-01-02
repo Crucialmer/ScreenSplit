@@ -405,6 +405,7 @@ namespace FancyWM
         public void Stop()
         {
             m_active = false;
+            ResetCoupledSplitResizeState();
             m_gui.FocusRectangle = null;
             RestoreOriginalLayout();
             m_gui.Hide();
@@ -782,6 +783,7 @@ namespace FancyWM
                     m_activeDragInitialRawRect.Clear();
                 }
                 SetPreviewRectangle(null, null);
+                ResetCoupledSplitResizeState();
             }
 
             SyncMissingSnapshotWindows();
@@ -803,6 +805,7 @@ namespace FancyWM
             m_logger.Information("No longer managing display {Display}", m_display);
 
             m_active = false;
+            ResetCoupledSplitResizeState();
             StopFallbackDragProbe();
             StopDragTrackingTimer();
             m_externalDragWatchdogTimer.Stop();

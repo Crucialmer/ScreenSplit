@@ -1715,7 +1715,29 @@ namespace FancyWM
             bool mouseDownWasResizeCursor,
             double scale,
             out bool isConfirmedResize)
+            => IsResizeBorderClick(
+                hwnd,
+                visiblePos,
+                rawPos,
+                cursor,
+                mouseDownPoint,
+                mouseDownWasResizeCursor,
+                scale,
+                out isConfirmedResize,
+                out _);
+
+        private static bool IsResizeBorderClick(
+            IntPtr hwnd,
+            Rectangle visiblePos,
+            Rectangle rawPos,
+            WinMan.Point cursor,
+            Point? mouseDownPoint,
+            bool mouseDownWasResizeCursor,
+            double scale,
+            out bool isConfirmedResize,
+            out int resizeHitTest)
         {
+            resizeHitTest = 0;
             bool hasDownHitTest = false;
             int downHitTest = 0;
             if (mouseDownPoint.HasValue)
@@ -1726,6 +1748,7 @@ namespace FancyWM
                     if (IsResizeHitTest(downHitTest))
                     {
                         isConfirmedResize = true;
+                        resizeHitTest = downHitTest;
                         return true;
                     }
                     if (IsCaptionHitTest(downHitTest))
@@ -1742,6 +1765,7 @@ namespace FancyWM
                 if (IsResizeHitTest(cursorHitTest))
                 {
                     isConfirmedResize = true;
+                    resizeHitTest = cursorHitTest;
                     return true;
                 }
                 if (!hasDownHitTest && IsCaptionHitTest(cursorHitTest))
@@ -1889,7 +1913,6 @@ namespace FancyWM
             m_lastActiveSnapTime = TimeSpan.Zero;
             StopFallbackDragProbe();
             StopExternalDragWatchdog();
-            StopDragTrackingTimer();
             m_lastPreviewCursor = new Point(-99999, -99999);
             SetPreviewRectangle(null, null);
 
@@ -1906,8 +1929,13 @@ namespace FancyWM
                 }
                 var vis = GetVisibleWindowRectangle(window);
                 ClearGlobalSnapStateForManualResize(window.Handle, vis.Width > 0 && vis.Height > 0 ? vis : null);
+                BeginResizeSession(window, vis.Width > 0 && vis.Height > 0 ? vis : window.Position, null);
                 m_logger.Information("[Drag] Window {Window} switched to RESIZING ({Reason}), split screen disabled",
                     window.DebugString(), reason);
+            }
+            else
+            {
+                StopDragTrackingTimer();
             }
         }
 
@@ -2042,8 +2070,45 @@ namespace FancyWM
 
             if (m_currentInteraction == UserInteraction.Resizing)
             {
-                StopDragTrackingTimer();
                 SetPreviewRectangle(null, null);
+                if ((PInvoke.GetAsyncKeyState(1) & 0x8000) != 0)
+                {
+                    m_resizeButtonUpTime = TimeSpan.Zero;
+                    UpdateCoupledSplitResize(m_movingWindow);
+                    return;
+                }
+
+                if (m_resizeButtonUpTime == TimeSpan.Zero)
+                {
+                    m_resizeButtonUpTime = m_sw.Elapsed;
+                    return;
+                }
+
+                if (m_sw.Elapsed - m_resizeButtonUpTime > TimeSpan.FromMilliseconds(500))
+                {
+                    var win = m_movingWindow;
+                    var finalVis = win != null ? GetVisibleWindowRectangle(win) : (Rectangle?)null;
+                    bool applyFinal = m_coupledResizeActive;
+                    m_movingWindow = null;
+                    m_currentInteraction = UserInteraction.None;
+                    m_isConfirmedResize = false;
+                    m_switchedToResizingMidDrag = false;
+                    m_activeDragStartedMaximized = false;
+                    m_activeDragWindowDpi = 0;
+                    m_isDraggingTitleBar = false;
+                    m_isDraggingSnappedWindow = false;
+                    StopDragTrackingTimer();
+                    EndResizeSession(win, finalVis, applyFinalAlignment: applyFinal);
+                    if (win != null)
+                    {
+                        using (m_preSnapRectanglesLock.EnterScope())
+                        {
+                            m_activeDragOriginalRect.Remove(win);
+                            m_activeDragInitialRawRect.Remove(win);
+                        }
+                        ScheduleIgnoreRepositionRemoval(win, 45);
+                    }
+                }
                 return;
             }
 
@@ -3370,6 +3435,12 @@ namespace FancyWM
             s_hwndPreSnapMemory.TryRemove(e.Source.Handle, out _);
             s_manuallyResizedHwnds.TryRemove(e.Source.Handle, out _);
             s_lastProgrammaticApplyTicks.TryRemove(e.Source.Handle, out _);
+            RemoveWindowFromCoupledGroups(e.Source.Handle);
+            bool removedCoupledPartner = m_activeCoupledPartners.Any(p => Equals(p.Window, e.Source));
+            if (Equals(m_movingWindow, e.Source) || removedCoupledPartner)
+            {
+                ResetCoupledSplitResizeState();
+            }
             if (Equals(m_movingWindow, e.Source))
             {
                 m_movingWindow = null;
@@ -3715,6 +3786,9 @@ namespace FancyWM
             bool wasConfirmedResize = m_isConfirmedResize;
             bool switchedMidDrag = m_switchedToResizingMidDrag;
             bool startedMaximized = m_activeDragStartedMaximized;
+            bool wasCoupledActive = m_coupledResizeActive;
+            bool hadCoupledPartners = m_activeCoupledPartners.Count > 0;
+            bool coupledModified = m_coupledPartnersEverModified;
             var interaction = m_currentInteraction;
             m_currentInteraction = UserInteraction.None;
             m_isConfirmedResize = false;
@@ -3767,6 +3841,7 @@ namespace FancyWM
 
             if (win != null && interaction != UserInteraction.Resizing)
             {
+                ResetCoupledSplitResizeState();
                 try
                 {
                     DoWindowMove(win);
@@ -3786,16 +3861,27 @@ namespace FancyWM
             else if (win != null && interaction == UserInteraction.Resizing)
             {
                 var finalRaw = GetRawWindowRectangle(win);
+                var finalPos = GetVisibleWindowRectangle(win);
+                if (finalPos.Width <= 0 || finalPos.Height <= 0)
+                {
+                    finalPos = e.NewPosition;
+                }
+
+                if (hadCoupledPartners)
+                {
+                    EndResizeSession(win, finalPos, applyFinalAlignment: wasCoupledActive);
+                }
+                else
+                {
+                    ResetCoupledSplitResizeState();
+                }
+
                 bool sizeChanged = switchedMidDrag ||
+                                   coupledModified ||
                                    HasManualResizeSizeChange(initialRaw, finalRaw) ||
                                    (initialRaw.Width <= 0 && HasManualResizeSizeChange(e.OldPosition, e.NewPosition));
                 if (sizeChanged)
                 {
-                    var finalPos = GetVisibleWindowRectangle(win);
-                    if (finalPos.Width <= 0 || finalPos.Height <= 0)
-                    {
-                        finalPos = e.NewPosition;
-                    }
                     var wa = m_display.WorkArea;
                     bool ownedByThisDisplay = IsPointOwnedByThisDisplay(finalPos.Center, out _);
                     ClearSnapStateForManualResize(
@@ -3808,6 +3894,10 @@ namespace FancyWM
                         m_logger.Information("Window {Window} manually resized to {Rect}, snap state cleared and recorded in floating memory", win.DebugString(), finalPos);
                     }
                 }
+            }
+            else
+            {
+                ResetCoupledSplitResizeState();
             }
 
             m_logger.Information("Window {Window} move/resize ended", e.Source.DebugString());
@@ -4024,6 +4114,7 @@ namespace FancyWM
                 m_lastActiveSnapZone = ScreenSnapZone.None;
                 m_lastActiveSnapTime = TimeSpan.Zero;
                 SetPreviewRectangle(null, null);
+                UpdateCoupledSplitResize(e.Source);
                 return;
             }
 
@@ -4394,10 +4485,12 @@ namespace FancyWM
                 hasRecentDown ? recentDownPt : null,
                 recentDownWasResize,
                 scale,
-                out bool confirmedResize);
+                out bool confirmedResize,
+                out int resizeHitTest);
 
             // 严格边框缩放拦截：无论用户从顶边、底边、左边、右边或四角哪个边框调整窗口大小，
-            // 均在起点立即锁定为 RESIZING 模式，彻底杜绝调整尺寸时误触发贴边分屏！
+            // 均在起点立即锁定为 RESIZING 模式，彻底杜绝调整尺寸时误触发贴边分屏；
+            // 同时开启缩放会话以支持按住 Ctrl（含中途按下/松开）智能识别相邻分屏窗口并成组联动缩放。
             if (isBorderResize)
             {
                 m_currentInteraction = UserInteraction.Resizing;
@@ -4407,9 +4500,9 @@ namespace FancyWM
                 m_lastActiveSnapZone = ScreenSnapZone.None;
                 m_lastActiveSnapTime = TimeSpan.Zero;
                 SetPreviewRectangle(null, null);
-                StopDragTrackingTimer();
-                m_logger.Information("[Drag] Window {Window} interaction detected as BORDER RESIZE (confirmed={Confirmed}), disabling split-screen snapping",
-                    e.Source.DebugString(), confirmedResize);
+                BeginResizeSession(e.Source, startPos, resizeHitTest != 0 ? resizeHitTest : null);
+                m_logger.Information("[Drag] Window {Window} interaction detected as BORDER RESIZE (confirmed={Confirmed}, hitTest={HitTest}), disabling split-screen snapping",
+                    e.Source.DebugString(), confirmedResize, resizeHitTest);
                 return;
             }
 

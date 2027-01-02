@@ -120,6 +120,102 @@
             </Grid>
         </Border>
 
+        <!-- macOS 26 Liquid Glass Ctrl-Coupled Split Group Divider Overlay -->
+        <Grid
+            x:Name="SplitDividerOverlay"
+            Width="{Binding SplitDividerRectangle.Width}"
+            Height="{Binding SplitDividerRectangle.Height}"
+            Canvas.Left="{Binding SplitDividerRectangle.Left}"
+            Canvas.Top="{Binding SplitDividerRectangle.Top}"
+            Visibility="{Binding SplitDividerVisibility}"
+            IsHitTestVisible="False"
+            SnapsToDevicePixels="True">
+            <!-- Vertical Shared Divider Bar -->
+            <Border Width="4"
+                    VerticalAlignment="Stretch"
+                    HorizontalAlignment="Center"
+                    CornerRadius="2"
+                    Background="{DynamicResource LiquidGlassAccentBrush}"
+                    Opacity="0.90">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSplitDividerVertical}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="0" Color="#3B82F6" Opacity="0.72" />
+                </Border.Effect>
+                <Border Width="1.5"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Stretch"
+                        CornerRadius="1"
+                        Background="#FFFFFF"
+                        Opacity="0.65" />
+            </Border>
+
+            <!-- Horizontal Shared Divider Bar -->
+            <Border Height="4"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Center"
+                    CornerRadius="2"
+                    Background="{DynamicResource LiquidGlassAccentBrush}"
+                    Opacity="0.90">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSplitDividerVertical}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="0" Color="#3B82F6" Opacity="0.72" />
+                </Border.Effect>
+                <Border Height="1.5"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Center"
+                        CornerRadius="1"
+                        Background="#FFFFFF"
+                        Opacity="0.65" />
+            </Border>
+
+            <!-- Compact Liquid Glass Status Pill -->
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="{DynamicResource LiquidGlassOverlayPillBg}"
+                    BorderBrush="{DynamicResource LiquidGlassOverlayPillBorder}"
+                    BorderThickness="1"
+                    CornerRadius="14"
+                    Padding="10,5"
+                    Visibility="{Binding SplitDividerLabelVisibility}"
+                    SnapsToDevicePixels="True">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="2" Direction="270" Color="#000000" Opacity="0.34" />
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="8"
+                            Height="8"
+                            CornerRadius="4"
+                            Background="{DynamicResource LiquidGlassAccentBrush}"
+                            Margin="0,0,6,0"
+                            VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding SplitDividerLabel}"
+                               FontFamily="Segoe UI Variable Text, -apple-system, BlinkMacSystemFont, PingFang SC, Microsoft YaHei UI"
+                               Foreground="{DynamicResource LiquidGlassOverlayPillFg}"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
         <ItemsControl ItemsSource="{Binding Path=WindowElements}">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>

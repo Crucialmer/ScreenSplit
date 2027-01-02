@@ -12,6 +12,7 @@ namespace FancyWM.ViewModels
         private ObservableCollection<TilingWindowViewModel> m_windowElements = [];
         private Rectangle m_focusRectangle;
         private Rectangle m_previewRectangle;
+        private Rectangle m_splitDividerRectangle;
         private double m_displayScaling;
         private double m_fontSize;
         private double m_iconSize;
@@ -60,6 +61,36 @@ namespace FancyWM.ViewModels
             {
                 SetField(ref m_previewTitle, value);
                 PreviewTitleVisibility = !string.IsNullOrEmpty(value) ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private Visibility m_splitDividerVisibility = Visibility.Collapsed;
+        public Visibility SplitDividerVisibility { get => m_splitDividerVisibility; set => SetField(ref m_splitDividerVisibility, value); }
+
+        public Rectangle SplitDividerRectangle
+        {
+            get => m_splitDividerRectangle;
+            set
+            {
+                SetField(ref m_splitDividerRectangle, value);
+                SplitDividerVisibility = (value.Width > 0 && value.Height > 0) ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private bool m_isSplitDividerVertical = true;
+        public bool IsSplitDividerVertical { get => m_isSplitDividerVertical; set => SetField(ref m_isSplitDividerVertical, value); }
+
+        private Visibility m_splitDividerLabelVisibility = Visibility.Collapsed;
+        public Visibility SplitDividerLabelVisibility { get => m_splitDividerLabelVisibility; set => SetField(ref m_splitDividerLabelVisibility, value); }
+
+        private string? m_splitDividerLabel;
+        public string? SplitDividerLabel
+        {
+            get => m_splitDividerLabel;
+            set
+            {
+                SetField(ref m_splitDividerLabel, value);
+                SplitDividerLabelVisibility = !string.IsNullOrEmpty(value) ? Visibility.Visible : Visibility.Collapsed;
             }
         }
     }
